@@ -83,6 +83,184 @@ function safeHost(url) {
   catch { return ""; }
 }
 
+// Local demo rating storage. These ratings stay in this browser only.
+const RATINGS_STORAGE_KEY = "tobilobatech_advert_center_ratings_v1";
+
+function readRatings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(RATINGS_STORAGE_KEY) || "{}");
+    return saved && typeof saved === "object" ? saved : {};
+  } catch (error) {
+    console.warn("Could not read saved ratings:", error);
+    return {};
+  }
+}
+
+function writeRatings(data) {
+  try {
+    localStorage.setItem(RATINGS_STORAGE_KEY, JSON.stringify(data));
+    return true;
+  } catch (error) {
+    console.error("Could not save ratings:", error);
+    return false;
+  }
+}
+
+function starText(value) {
+  const filled = Math.max(0, Math.min(5, Math.round(value)));
+  return "★".repeat(filled) + "☆".repeat(5 - filled);
+}
+
+function addRatingWidget(card, item) {
+  const widget = document.createElement("div");
+  widget.className = "rating-widget";
+
+  function paint() {
+    widget.replaceChildren();
+    const allRatings = readRatings();
+    const reviews = Array.isArray(allRatings[item.url]) ? allRatings[item.url] : [];
+    const count = reviews.length;
+    const average = count
+      ? reviews.reduce((total, review) => total + Number(review.rating || 0), 0) / count
+      : 0;
+
+    const summary = document.createElement("div");
+    summary.className = "rating-summary";
+
+    const stars = document.createElement("span");
+    stars.className = "rating-stars";
+    stars.textContent = count ? starText(average) : "☆☆☆☆☆";
+    stars.setAttribute("aria-label", count ? `${average.toFixed(1)} out of 5 stars` : "No ratings yet");
+
+    const score = document.createElement("span");
+    score.className = "rating-score";
+    score.textContent = count ? `${average.toFixed(1)} (${count} ${count === 1 ? "rating" : "ratings"})` : "No ratings yet";
+
+    summary.append(stars, score);
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "rating-toggle";
+    toggle.textContent = "Rate & review";
+    toggle.setAttribute("aria-expanded", "false");
+
+    const panel = document.createElement("div");
+    panel.className = "rating-panel";
+    panel.hidden = true;
+
+    const prompt = document.createElement("p");
+    prompt.className = "rating-prompt";
+    prompt.textContent = "How would you rate this website?";
+
+    const starPicker = document.createElement("div");
+    starPicker.className = "star-picker";
+    starPicker.setAttribute("role", "group");
+    starPicker.setAttribute("aria-label", "Choose a rating from one to five stars");
+
+    let selectedRating = 0;
+    const starButtons = [];
+    for (let value = 1; value <= 5; value++) {
+      const starButton = document.createElement("button");
+      starButton.type = "button";
+      starButton.className = "star-choice";
+      starButton.textContent = "★";
+      starButton.setAttribute("aria-label", `${value} ${value === 1 ? "star" : "stars"}`);
+      starButton.setAttribute("aria-pressed", "false");
+      starButton.addEventListener("click", () => {
+        selectedRating = value;
+        starButtons.forEach((button, index) => {
+          button.classList.toggle("selected", index < value);
+          button.setAttribute("aria-pressed", String(index < value));
+        });
+      });
+      starButtons.push(starButton);
+      starPicker.append(starButton);
+    }
+
+    const reviewLabel = document.createElement("label");
+    reviewLabel.className = "review-label";
+    reviewLabel.textContent = "Your review (optional)";
+
+    const reviewInput = document.createElement("textarea");
+    reviewInput.rows = 3;
+    reviewInput.maxLength = 300;
+    reviewInput.placeholder = "Share a helpful comment (up to 300 characters)...";
+    reviewInput.setAttribute("aria-label", "Your review");
+    reviewLabel.append(reviewInput);
+
+    const saveButton = document.createElement("button");
+    saveButton.type = "button";
+    saveButton.className = "rating-submit";
+    saveButton.textContent = "Submit rating";
+    saveButton.addEventListener("click", () => {
+      if (!selectedRating) {
+        status.textContent = "Please choose a star rating first.";
+        return;
+      }
+
+      const current = readRatings();
+      const list = Array.isArray(current[item.url]) ? current[item.url] : [];
+      list.push({
+        rating: selectedRating,
+        comment: reviewInput.value.trim(),
+        date: new Date().toISOString()
+      });
+      current[item.url] = list.slice(-100);
+
+      if (!writeRatings(current)) {
+        status.textContent = "Your browser could not save this rating. Check its storage settings.";
+        return;
+      }
+
+      paint();
+    });
+
+    const status = document.createElement("p");
+    status.className = "rating-status";
+    status.setAttribute("role", "status");
+
+    const note = document.createElement("small");
+    note.className = "rating-note";
+    note.textContent = "Demo: ratings are saved only in this browser, not shared with other visitors.";
+
+    panel.append(prompt, starPicker, reviewLabel, saveButton, status, note);
+
+    toggle.addEventListener("click", () => {
+      const opening = panel.hidden;
+      panel.hidden = !opening;
+      toggle.setAttribute("aria-expanded", String(opening));
+      toggle.textContent = opening ? "Close review" : "Rate & review";
+    });
+
+    widget.append(summary, toggle, panel);
+
+    if (count) {
+      const recent = document.createElement("div");
+      recent.className = "recent-reviews";
+      const heading = document.createElement("b");
+      heading.textContent = "Recent reviews";
+      recent.append(heading);
+
+      reviews.slice(-2).reverse().forEach(review => {
+        const entry = document.createElement("div");
+        entry.className = "review-entry";
+        const reviewStars = document.createElement("span");
+        reviewStars.className = "review-entry-stars";
+        reviewStars.textContent = starText(Number(review.rating));
+        const reviewText = document.createElement("p");
+        reviewText.textContent = review.comment || "Rating submitted without a written comment.";
+        entry.append(reviewStars, reviewText);
+        recent.append(entry);
+      });
+
+      widget.append(recent);
+    }
+  }
+
+  paint();
+  card.append(widget);
+}
+
 function makeCard(item, isFeatured=false) {
   const card = document.createElement("article");
   card.className = "business-card" + (isFeatured ? " featured-card" : "");
@@ -109,7 +287,9 @@ function makeCard(item, isFeatured=false) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.textContent = "Visit website ↗";
-  card.append(top,title,desc,link);
+  card.append(top,title,desc);
+  addRatingWidget(card, item);
+  card.append(link);
   return card;
 }
 
